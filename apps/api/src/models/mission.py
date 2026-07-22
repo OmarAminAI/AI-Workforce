@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 
 class MissionStatus(StrEnum):
     PENDING = "pending"
+    QUEUED = "queued"
     PLANNING = "planning"
     RUNNING = "running"
-    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"

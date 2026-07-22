@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
-from src.models.mission import Mission
+from src.models.mission import Mission, MissionStatus
 from src.models.task import Task
 from src.schemas.task import TaskCreate, TaskResponse, TaskUpdate
 
@@ -42,7 +42,9 @@ async def create_task(
     payload: TaskCreate,
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    await _get_mission_or_404(mission_id, db)
+    mission = await _get_mission_or_404(mission_id, db)
+    if mission.status != MissionStatus.PENDING:
+        raise HTTPException(status_code=409, detail="Mission task graph is immutable")
     task = Task(mission_id=mission_id, **payload.model_dump())
     db.add(task)
     await db.flush()
@@ -70,7 +72,9 @@ async def update_task(
     payload: TaskUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    await _get_mission_or_404(mission_id, db)
+    mission = await _get_mission_or_404(mission_id, db)
+    if mission.status != MissionStatus.PENDING:
+        raise HTTPException(status_code=409, detail="Mission task graph is immutable")
     task = await db.get(Task, task_id)
     if not task or task.mission_id != mission_id:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -81,3 +85,18 @@ async def update_task(
     await db.flush()
     await db.refresh(task)
     return TaskResponse.model_validate(task)
+
+
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task(
+    mission_id: uuid.UUID,
+    task_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    mission = await _get_mission_or_404(mission_id, db)
+    if mission.status != MissionStatus.PENDING:
+        raise HTTPException(status_code=409, detail="Mission task graph is immutable")
+    task = await db.get(Task, task_id)
+    if not task or task.mission_id != mission_id:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await db.delete(task)

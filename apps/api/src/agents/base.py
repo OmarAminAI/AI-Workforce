@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import abc
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.events import event_bus
+from src.core.events import EventBus, event_bus
 from src.models.task import Task, TaskStatus
 
-if TYPE_CHECKING:
-    pass
-
 logger = structlog.get_logger(__name__)
+
+SleepCallable = Callable[[float], Awaitable[None]]
+ClockCallable = Callable[[], datetime]
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class BaseAgent(abc.ABC):
@@ -31,6 +37,16 @@ class BaseAgent(abc.ABC):
 
     name: str = "BaseAgent"
     agent_type: str = "base"
+
+    def __init__(
+        self,
+        sleeper: SleepCallable = asyncio.sleep,
+        events: EventBus = event_bus,
+        clock: ClockCallable = utc_now,
+    ) -> None:
+        self._sleep = sleeper
+        self._events = events
+        self._clock = clock
 
     @abc.abstractmethod
     async def run(
@@ -57,71 +73,76 @@ class BaseAgent(abc.ABC):
             task_id=str(task.id),
             mission_id=str(task.mission_id),
         )
-        log.info("Task starting")
+        while True:
+            log.info("Task starting", attempt=task.retry_count + 1)
 
-        task.status = TaskStatus.RUNNING
-        task.started_at = datetime.now(UTC)
-        task.agent_type = self.agent_type
-        await db.commit()
-
-        await event_bus.publish(
-            "task.started",
-            {"task_id": str(task.id), "mission_id": str(task.mission_id), "agent": self.name},
-        )
-
-        try:
-            output = await self.run(task, context, db)
-
-            task.status = TaskStatus.COMPLETED
-            task.output_data = output
-            task.completed_at = datetime.now(UTC)
-            task.logs = task.logs + [
-                {
-                    "ts": datetime.now(UTC).isoformat(),
-                    "level": "info",
-                    "msg": f"Task completed by {self.name}",
-                }
-            ]
+            task.status = TaskStatus.RUNNING
+            task.started_at = task.started_at or self._clock()
+            task.agent_type = self.agent_type
             await db.commit()
 
-            await event_bus.publish(
-                "task.completed",
-                {"task_id": str(task.id), "mission_id": str(task.mission_id)},
+            await self._events.publish(
+                "task.started",
+                {
+                    "task_id": str(task.id),
+                    "mission_id": str(task.mission_id),
+                    "agent": self.name,
+                },
             )
-            log.info("Task completed")
-            return output
 
-        except Exception as exc:
-            task.retry_count += 1
-            if task.retry_count < task.max_retries:
-                task.status = TaskStatus.RETRYING
+            try:
+                output = await self.run(task, context, db)
+
+                task.status = TaskStatus.COMPLETED
+                task.output_data = output
+                task.error = None
+                task.completed_at = self._clock()
                 task.logs = task.logs + [
                     {
-                        "ts": datetime.now(UTC).isoformat(),
-                        "level": "warning",
-                        "msg": f"Task retry {task.retry_count}/{task.max_retries}: {exc}",
+                        "ts": self._clock().isoformat(),
+                        "level": "info",
+                        "msg": f"Task completed by {self.name}",
                     }
                 ]
                 await db.commit()
-                log.warning("Task retrying", retry=task.retry_count, error=str(exc))
-                # Retry recursively (simple back-off)
-                import asyncio
 
-                await asyncio.sleep(2**task.retry_count)
-                return await self.execute_task(task, context, db)
-            else:
+                await self._events.publish(
+                    "task.completed",
+                    {"task_id": str(task.id), "mission_id": str(task.mission_id)},
+                )
+                log.info("Task completed")
+                return output
+
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if task.retry_count < task.max_retries:
+                    task.retry_count += 1
+                    task.status = TaskStatus.RETRYING
+                    task.logs = task.logs + [
+                        {
+                            "ts": self._clock().isoformat(),
+                            "level": "warning",
+                            "msg": f"Task retry {task.retry_count}/{task.max_retries}: {exc}",
+                        }
+                    ]
+                    await db.commit()
+                    log.warning("Task retrying", retry=task.retry_count, error=str(exc))
+                    await self._sleep(2 ** (task.retry_count - 1))
+                    continue
+
                 task.status = TaskStatus.FAILED
                 task.error = str(exc)
-                task.completed_at = datetime.now(UTC)
+                task.completed_at = self._clock()
                 task.logs = task.logs + [
                     {
-                        "ts": datetime.now(UTC).isoformat(),
+                        "ts": self._clock().isoformat(),
                         "level": "error",
                         "msg": f"Task failed: {exc}",
                     }
                 ]
                 await db.commit()
-                await event_bus.publish(
+                await self._events.publish(
                     "task.failed",
                     {"task_id": str(task.id), "error": str(exc)},
                 )

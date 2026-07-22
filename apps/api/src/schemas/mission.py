@@ -29,6 +29,21 @@ class MissionUpdate(BaseModel):
     config: dict[str, Any] | None = None
 
 
+class TaskFailure(BaseModel):
+    task_id: uuid.UUID
+    name: str
+    error: str
+
+
+class MissionResult(BaseModel):
+    """Stable mission result envelope; defaults preserve legacy rows."""
+
+    task_outputs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    completed_task_ids: list[uuid.UUID] = Field(default_factory=list)
+    failed_tasks: list[TaskFailure] = Field(default_factory=list)
+    skipped_task_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
 class MissionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,7 +56,7 @@ class MissionResponse(BaseModel):
     llm_provider: str | None
     llm_model: str | None
     config: dict[str, Any]
-    result: dict[str, Any] | None
+    result: MissionResult | None
     error: str | None
     confidence_score: float | None
     token_usage: dict[str, Any]

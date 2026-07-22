@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import settings
 from src.core.database import get_db
 from src.core.redis import get_redis
+from src.runtime.queue import WORKER_HEARTBEAT_PREFIX
 
 logger = structlog.get_logger(__name__)
 router = APIRouter()
@@ -37,8 +38,11 @@ async def health_check(
         redis = await get_redis()
         await redis.ping()
         checks["redis"] = "ok"
+        worker_keys = [key async for key in redis.scan_iter(match=f"{WORKER_HEARTBEAT_PREFIX}*")]
+        checks["worker"] = "ok" if worker_keys else "stale"
     except Exception as exc:
         checks["redis"] = f"error: {exc}"
+        checks["worker"] = "unavailable"
 
     overall = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
 

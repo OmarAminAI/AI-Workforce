@@ -101,3 +101,38 @@ Last updated: 2026-07-21
 - [~] Normalize task routing for persisted task types
 - [ ] Surface mission result in the frontend mission detail view
 - [ ] Add a mission execution test that asserts mission.result is populated
+
+## Self-Test Checklist
+Use this section to verify the completed phases by hand.
+
+### Phase I - Core Stack
+- [ ] Start the stack with `docker compose up`
+- [ ] Confirm API health at `/api/v1/health`
+- [ ] Confirm API docs load at `/api/docs`
+- [ ] Confirm the web app loads at `http://localhost:3000`
+- [ ] Create a mission from the UI or API
+- [ ] Confirm the mission transitions through `pending` → `planning` → `running` → `completed`
+
+### Phase II - Runtime Flow
+- [ ] Verify the planner creates three tasks: research, write, review
+- [ ] Verify the supervisor executes tasks in dependency order
+- [ ] Verify task outputs are stored on each task record
+- [ ] Verify the mission result is populated after completion
+- [ ] Verify the critic writes a confidence score to the mission
+
+### Phase III - Dashboard Surface
+- [ ] Open the mission list page
+- [ ] Open a mission detail page
+- [ ] Confirm completed missions show the final status and task data
+- [ ] Confirm the dashboard routes load without errors
+
+### Suggested Commands
+```powershell
+cd "c:\Fast Project\AI-Workforce\apps\api"
+uv run pytest tests/test_health.py tests/test_missions.py -q
+```
+
+```powershell
+cd "c:\Fast Project\AI-Workforce"
+docker compose up
+```

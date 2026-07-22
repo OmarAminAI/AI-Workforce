@@ -6,29 +6,147 @@
 
 ---
 
-## Architecture
+## System Architecture
 
+```mermaid
+flowchart TB
+      U[User] --> W[Next.js Dashboard]
+      W --> A[FastAPI API Gateway]
+      A --> R[RuntimeEngine]
+      R --> P[PlannerAgent]
+      P --> T[Task Graph]
+      T --> S[TaskScheduler]
+      S --> G[SupervisorAgent]
+      G --> RA[ResearchAgent]
+      G --> WA[WriterAgent]
+      G --> CA[CriticAgent]
+      G --> M[(PostgreSQL)]
+      G --> E[(Redis EventBus)]
+      G --> Q[(Qdrant)]
 ```
-User → Next.js Dashboard (Port 3000)
-         ↓
-     FastAPI Runtime (Port 8000)
-         ↓
-   RuntimeEngine → EventBus (Redis)
-         ↓
-   PlannerAgent → TaskGraph
-         ↓
-   Scheduler → Agents [Research · Writer · Critic]
-         ↓
-   PostgreSQL · Qdrant · Redis
+
+```mermaid
+flowchart LR
+      subgraph Frontend
+            D[Dashboard]
+            M1[Missions Pages]
+            H[HTTP API Client]
+      end
+
+      subgraph Backend
+            API[FastAPI v1 Router]
+            RT[Runtime Engine]
+            AG[Agent Layer]
+            DB[(PostgreSQL)]
+            EB[(Redis Event Bus)]
+      end
+
+      D --> H
+      M1 --> H
+      H --> API
+      API --> RT
+      RT --> AG
+      RT --> DB
+      RT --> EB
+      AG --> DB
 ```
+
+```mermaid
+sequenceDiagram
+      participant User
+      participant Web as Next.js UI
+      participant API as FastAPI
+      participant RT as RuntimeEngine
+      participant P as PlannerAgent
+      participant S as SupervisorAgent
+      participant DB as PostgreSQL
+
+      User->>Web: Create mission
+      Web->>API: POST /api/v1/missions
+      API->>DB: Persist mission
+      API->>RT: submit_mission(mission_id)
+      RT->>P: plan(mission)
+      P->>DB: Persist tasks
+      RT->>S: execute(mission, tasks)
+      S->>DB: Update task status/output
+      S-->>RT: Aggregated task outputs
+      RT->>DB: Save mission.result and final status
+      RT-->>API: Mission completed
+      API-->>Web: Mission response
+```
+
+### Runtime Topology
+
+```mermaid
+flowchart TB
+      subgraph Local Development
+            Compose[docker compose]
+            Postgres[(PostgreSQL 16)]
+            Redis[(Redis 7)]
+            Qdrant[(Qdrant)]
+            Ollama[(Ollama)]
+            API[FastAPI :8000]
+            Web[Next.js :3000]
+      end
+
+      Compose --> API
+      Compose --> Web
+      API --> Postgres
+      API --> Redis
+      API --> Qdrant
+      API --> Ollama
+      Web --> API
+```
+
+## Data Flow
+
+```mermaid
+flowchart TB
+      C[Mission Create Request] --> M[(Mission Record)]
+      M --> P[Planner creates tasks]
+      P --> T[(Task Records)]
+      T --> S[Supervisor schedules waves]
+      S --> A[Agent execution]
+      A --> O[(Task output_data)]
+      O --> R[(Mission result)]
+      O --> C2[(Mission confidence_score)]
+```
+
+## Repository Layout
+
+```mermaid
+flowchart TB
+      Root[AI Workforce OS]
+      Root --> API[apps/api]
+      Root --> WEB[apps/web]
+      Root --> DOCS[AI_Workforce_OS_Master_Plan.md]
+      Root --> TODO[AI_Workforce_TODO.md]
+      Root --> REPORT[AI_Workforce_SWE_REPORT.md]
+
+      API --> Agents[src/agents]
+      API --> Routes[src/api/v1]
+      API --> Core[src/core]
+      API --> Models[src/models]
+      API --> Runtime[src/runtime]
+      API --> Schemas[src/schemas]
+      WEB --> App[app/]
+      WEB --> Components[components/]
+      WEB --> Lib[lib/]
+```
+
+## Architecture Summary
+
+The platform is organized around a clear separation between the user-facing dashboard, the API layer, and the runtime engine. The Next.js frontend handles mission creation, status visibility, and dashboard navigation. FastAPI exposes mission and task endpoints, persists data in PostgreSQL, and triggers background execution. The runtime layer plans tasks, schedules them, routes them to specialized agents, and records mission output. Redis carries event notifications, while Qdrant and Ollama are reserved for the next memory and model stages.
+
+LangGraph is intentionally kept behind the runtime abstraction so the orchestration layer can change without rewriting the API, model, or UI surfaces.
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
 | **Backend** | FastAPI · Python 3.12 · uv · SQLAlchemy 2.x · Alembic · Pydantic v2 |
-| **Frontend** | Next.js 15 · TypeScript · TailwindCSS · shadcn/ui · React Flow · Zustand |
-| **Infrastructure** | Docker Compose · PostgreSQL 16 · Redis 7 · Qdrant · Ollama |
+| **Frontend** | Next.js 16 · TypeScript · TailwindCSS · React Flow · TanStack Query |
+| **Infrastructure** | Docker Compose · PostgreSQL 16 · Taskiq Redis Streams · Qdrant · Ollama |
 | **AI** | LangGraph (behind Runtime abstraction) · MCP Tool Protocol |
 | **Quality** | Ruff · mypy · pytest · ESLint · Playwright |
 
@@ -70,7 +188,10 @@ Services:
 cd apps/api
 uv sync --dev
 cp ../../.env.example .env  # Edit with local DB/Redis URLs
+uv run alembic upgrade head
 uv run uvicorn src.main:app --reload
+# In a second terminal:
+uv run taskiq worker src.runtime.queue:broker --ack-type when_executed
 ```
 
 **Frontend:**
@@ -98,6 +219,14 @@ npm run dev
 ---
 
 ## Development
+
+Foundation operations documentation:
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Operations](docs/OPERATIONS.md)
+- [Legacy database adoption](docs/MIGRATION_ADOPTION.md)
+- [Recovery](docs/RECOVERY.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ### Run Tests (Backend)
 ```bash

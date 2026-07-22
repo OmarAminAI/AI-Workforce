@@ -6,6 +6,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.base import BaseAgent
@@ -35,6 +36,23 @@ class PlannerAgent(BaseAgent):
         """
         logger.info("Planning mission", mission_id=str(mission.id), objective=mission.objective)
 
+        existing = list(
+            (
+                await db.execute(
+                    select(Task).where(Task.mission_id == mission.id).order_by(Task.order, Task.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if existing:
+            logger.info(
+                "Reusing existing mission plan",
+                mission_id=str(mission.id),
+                task_count=len(existing),
+            )
+            return existing
+
         task_specs = self._decompose(mission.objective)
 
         tasks: list[Task] = []
@@ -59,7 +77,7 @@ class PlannerAgent(BaseAgent):
             tasks.append(task)
             # Update depends_on with actual UUIDs (already set via loop above)
 
-        await db.commit()
+        await db.flush()
         logger.info("Mission plan created", mission_id=str(mission.id), task_count=len(tasks))
         return tasks
 

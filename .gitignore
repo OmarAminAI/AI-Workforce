@@ -53,9 +53,6 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 
-# Alembic
-alembic/versions/*.py
-
 # Misc
 *.pem
 *.key

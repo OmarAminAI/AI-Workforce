@@ -1,7 +1,8 @@
 """AI Workforce OS — FastAPI Application Entry Point."""
 
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI
@@ -12,9 +13,22 @@ from src.api.v1 import router as v1_router
 from src.core.config import settings
 from src.core.database import engine
 from src.core.events import event_bus
-from src.models import Base
+from src.core.redis import close_redis
+from src.runtime.engine import get_engine
+from src.runtime.queue import broker, enqueue_mission, reconcile_missions
 
 logger = structlog.get_logger(__name__)
+
+
+async def _reconcile_loop() -> None:
+    while True:
+        try:
+            queued = await reconcile_missions()
+            if queued:
+                logger.info("Reconciled stranded missions", count=queued)
+        except Exception as exc:
+            logger.warning("Mission reconciliation failed", error=str(exc))
+        await asyncio.sleep(settings.queue_reconcile_interval)
 
 
 @asynccontextmanager
@@ -22,19 +36,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage application startup and shutdown."""
     logger.info("Starting AI Workforce OS", version=settings.app_version, env=settings.app_env)
 
-    # Create database tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        logger.info("Database tables created/verified")
-
     # Connect event bus
     await event_bus.connect()
     logger.info("Event bus connected")
 
+    await broker.startup()
+    get_engine().set_enqueuer(enqueue_mission)
+    reconcile_task = asyncio.create_task(_reconcile_loop())
+
     yield
 
     # Shutdown
+    get_engine().set_enqueuer(None)
+    reconcile_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await reconcile_task
+    await broker.shutdown()
     await event_bus.disconnect()
+    await close_redis()
     await engine.dispose()
     logger.info("AI Workforce OS shut down gracefully")
 

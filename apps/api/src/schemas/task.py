@@ -41,6 +41,7 @@ class TaskSummary(BaseModel):
     depends_on: list[str]
     order: int
     retry_count: int
+    error: str | None
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
